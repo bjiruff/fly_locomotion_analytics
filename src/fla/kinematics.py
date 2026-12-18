@@ -103,6 +103,23 @@ def interpolate_nans(data: np.ndarray, max_gap: int = 2) -> np.ndarray:
     return data
 
 
+def estimate_arena(points: np.ndarray) -> np.ndarray:
+    """Estimate the circular arena as (cx, cy, radius) in pixels.
+
+    Args:
+        points: Any array whose last axis is (x, y), e.g. thorax positions of
+            every fly in a video. NaNs are ignored.
+    """
+    pts = np.asarray(points, dtype=float).reshape(-1, 2)
+    pts = pts[~np.isnan(pts).any(axis=1)]
+    if len(pts) == 0:
+        return np.array([np.nan, np.nan, np.nan])
+    lo = np.percentile(pts, 0.5, axis=0)
+    hi = np.percentile(pts, 99.5, axis=0)
+    center = (lo + hi) / 2
+    return np.array([center[0], center[1], float(np.mean(hi - lo) / 2)])
+
+
 def get_bodypart_coords(
     labels,
     track_index: int,
@@ -117,7 +134,8 @@ def get_bodypart_coords(
     first fly in that video, 1 = second, etc.), not the global labels.tracks list.
 
     Returns a dict with egocentric ("ego_*") and absolute coordinates for each
-    body part, plus a scalar "body_length" in pixels.
+    body part, a scalar "body_length" in pixels, and "arena" = (cx, cy, r) in
+    pixels, estimated from the thorax positions of every fly in the video.
     """
     trx = labels.numpy(video=video)
     valid = ~np.all(np.isnan(trx), axis=(0, 2, 3))
@@ -182,6 +200,8 @@ def get_bodypart_coords(
     body_data["body_length"] = float(
         np.nanmean(head_x) + np.nanmean(np.linalg.norm(abdomen, axis=1))
     )
+
+    body_data["arena"] = estimate_arena(trx[:, :, ctr_ind])
 
     return body_data
 

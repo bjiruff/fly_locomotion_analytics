@@ -3,6 +3,7 @@ from .kinematics import (
     signed_angle,
     normalize_to_egocentric,
     interpolate_nans,
+    estimate_arena,
     get_bodypart_coords,
     get_position_diff,
 )

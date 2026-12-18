@@ -5,3 +5,6 @@ slps/*
 ori/
 __pycache__/
 .DS_Store
+videos/
+.cache/
+models/
