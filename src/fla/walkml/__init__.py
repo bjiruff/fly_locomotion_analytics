@@ -8,6 +8,7 @@
 from .features import compute_features
 from .labels import LabelStore, binary_to_ranges, ranges_to_binary
 from .model import (
+    detect_walking_bouts,
     load_model,
     postprocess,
     predict_walking_bouts,

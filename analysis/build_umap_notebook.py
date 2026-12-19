@@ -31,6 +31,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.getcwd()), "src"))
 
 from fla import (
     get_bodypart_coords,
+    detect_walking_bouts,
+    load_model,
     build_umap_dataset,
     normalize_window_vectors,
     compute_window_coloring,
@@ -130,7 +132,16 @@ HALF_WINDOW  = 6      # frames on each side of trigger; window length = 2*HALF_W
 FRAME_REQ    = 20     # min frames walking to count as a bout
 N_NEIGHBORS  = 30     # UMAP: higher = more global structure
 MIN_DIST     = 0.0    # UMAP: 0 = tight clusters
-SIGMA        = 1.0    # Gaussian smoothing sigma\
+SIGMA        = 1.0    # Gaussian smoothing sigma
+
+# ── Walking-bout detection ──────────────────────────────────────────────────────
+# "model"     = trained classifier (../models/walk_model.joblib; retrain with `fla-walk-train`)
+# "heuristic" = original get_frames_when_walking_forward (to reproduce older results)
+WALK_DETECTOR = "model"
+WALK_PARAMS = {
+    "model":     {"min_bout": FRAME_REQ},
+    "heuristic": {"frame_req": FRAME_REQ, "units": "mm", "sigma": SIGMA, "max_gap": 1},
+}\
 """))
 
 # ── Load data ──────────────────────────────────────────────────────────────────
@@ -159,15 +170,19 @@ group_vectors   = {}   # group -> normalized (N, D) feature matrix
 group_colorings = {}   # group -> {"gait": ..., "stance": ..., "speed": ...}
 group_fly_slices = {}  # group -> (n_flies, 2) fly index ranges
 
+walk_model = load_model() if WALK_DETECTOR == "model" else None
+print(f"Walking bouts: {WALK_DETECTOR}, params {WALK_PARAMS[WALK_DETECTOR]}\\n")
+
 for group, flies in fly_data.items():
     print(f"Building dataset for {group}...")
+    bouts = [detect_walking_bouts(fly, WALK_DETECTOR, walk_model, **WALK_PARAMS[WALK_DETECTOR])
+             for fly in flies]
     vectors, window_ranges, fly_slices = build_umap_dataset(
         flies,
         half_window=HALF_WINDOW,
         sampling="all",
         allow_overlap=True,
-        frame_req=FRAME_REQ,
-        sigma=SIGMA,
+        bouts=bouts,
     )
     vectors = normalize_window_vectors(vectors)
     group_vectors[group]    = vectors

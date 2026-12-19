@@ -66,7 +66,7 @@ def fly_features(slp_path: str | Path, track: int, use_cache: bool = True):
     """
     slp_path = Path(slp_path)
     mtime = int(slp_path.stat().st_mtime)
-    cache = _cache_dir() / f"{slp_path.stem}_t{track}_v{FEATURE_VERSION}_{mtime}.npz"
+    cache = _cache_dir() / f"{slp_path.stem}_t{track}_v{FEATURE_VERSION}m2_{mtime}.npz"
     if use_cache and cache.exists():
         d = np.load(cache, allow_pickle=False)
         return d["X"], list(d["names"]), d["heuristic"], d["valid"]
@@ -82,8 +82,17 @@ def fly_features(slp_path: str | Path, track: int, use_cache: bool = True):
 
 
 def _valid_frames(fly: dict) -> np.ndarray:
-    """Frames where head and thorax are tracked (prediction is forced off elsewhere)."""
-    return ~(np.isnan(fly["head1"]).any(axis=1) | np.isnan(fly["thorax1"]).any(axis=1))
+    """Frames that may be called walking (prediction is forced off elsewhere).
+
+    Same exclusions as get_frames_when_walking_forward: head or thorax
+    untracked, or the smoothed thorax displacement is NaN (smoothing spreads a
+    tracking gap a few frames either side, and frame 0 has no displacement).
+    This keeps NaN out of bout averages such as get_average_speed_for_ranges.
+    """
+    from ..locomotion import _thorax_displacements
+    disp = _thorax_displacements(fly["thorax1"], sigma=1)
+    return ~(np.isnan(fly["head1"]).any(axis=1) | np.isnan(fly["thorax1"]).any(axis=1)
+             | np.isnan(disp))
 
 
 # ── post-processing ────────────────────────────────────────────────────────────
@@ -349,6 +358,28 @@ def predict_walking_proba(fly: dict, model: dict | None = None) -> np.ndarray:
     p = model["model"].predict_proba(X)[:, 1]
     p[~_valid_frames(fly)] = 0.0
     return p
+
+
+def detect_walking_bouts(fly: dict, method: str = "model", model: dict | None = None,
+                         **params) -> np.ndarray:
+    """Forward-walking bouts from either detector, so analyses switch with one setting.
+
+    Args:
+        fly: Dict from get_bodypart_coords.
+        method: "model" (trained classifier, see predict_walking_bouts) or
+            "heuristic" (get_frames_when_walking_forward).
+        model: Bundle from load_model(); default model if omitted. Ignored for "heuristic".
+        **params: Passed to the chosen detector. For "model": threshold,
+            prob_sigma, min_bout, max_gap. For "heuristic": frame_req, units,
+            sigma, max_gap.
+    Returns:
+        (N, 2) int array of [start, end) frame indices.
+    """
+    if method == "model":
+        return predict_walking_bouts(fly, model, **params)
+    if method == "heuristic":
+        return get_frames_when_walking_forward(fly, **params)
+    raise ValueError('method must be "model" or "heuristic".')
 
 
 def predict_walking_bouts(fly: dict, model: dict | None = None, **postprocess_overrides) -> np.ndarray:

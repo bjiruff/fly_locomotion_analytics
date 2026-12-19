@@ -39,11 +39,18 @@ FIELDS = ["slp", "track", "start", "end", "label"]
 
 
 def find_project_root(start: Optional[Path] = None) -> Path:
-    """Nearest parent directory containing pyproject.toml (else cwd)."""
-    p = (start or Path.cwd()).resolve()
-    for d in [p, *p.parents]:
-        if (d / "pyproject.toml").exists():
-            return d
+    """Nearest parent directory containing pyproject.toml.
+
+    Searches upward from ``start`` (default: the working directory), then from
+    this package's own location, so notebooks and scripts find the project's
+    labels/ and models/ folders wherever they are run from. Falls back to cwd.
+    """
+    starts = [start] if start is not None else [Path.cwd(), Path(__file__).parent]
+    for s in starts:
+        p = Path(s).resolve()
+        for d in [p, *p.parents]:
+            if (d / "pyproject.toml").exists():
+                return d
     return Path.cwd().resolve()
 
 

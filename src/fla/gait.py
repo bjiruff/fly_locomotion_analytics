@@ -115,6 +115,7 @@ def get_instantaneous_speeds_and_stance(
     sigma: float = 1,
     stance_type: str = "leg",
     mm_limit: float = 20,
+    frame_ranges: np.ndarray | None = None,
 ) -> np.ndarray:
     """Speed-stance pairs for all forward-walking frames within speed limits.
 
@@ -124,6 +125,11 @@ def get_instantaneous_speeds_and_stance(
         sigma: Smoothing sigma.
         stance_type: "leg" (count of legs in swing) or "gait" (tripod/tetrapod/other).
         mm_limit: Upper speed limit in mm/s to filter flying, fighting, and sparse data.
+        frame_ranges: Optional (N, 2) [start, end) walking bouts (e.g. from
+            detect_walking_bouts). If given, only frames inside these bouts are
+            used and the per-frame "facing forward" check is skipped, because
+            the bout detector already decided the fly is walking forward.
+            If None (default), every frame passing the per-frame check is used.
     Returns:
         (M, 2) array of [speed, stance_value] rows.
     """
@@ -144,8 +150,16 @@ def get_instantaneous_speeds_and_stance(
         speed_limit = 720.0
 
     nan_mask = fly.get("nan_frames")
+    if frame_ranges is not None:
+        in_bout = np.zeros(len(thorax1), dtype=bool)
+        for start, end in frame_ranges:
+            in_bout[int(start):int(end)] = True
+        candidates = np.where(in_bout)[0]
+        candidates = candidates[candidates >= 1]
+    else:
+        candidates = range(1, len(thorax1))
     pairs = []
-    for frame in range(1, len(thorax1)):
+    for frame in candidates:
         if nan_mask is not None and nan_mask[frame]:
             continue
         if (
@@ -156,7 +170,9 @@ def get_instantaneous_speeds_and_stance(
             continue
 
         movement = head1[frame] - head1[frame - 1]
-        if np.linalg.norm(movement) < 0.005:
+        if frame_ranges is not None:
+            facing_forward = True
+        elif np.linalg.norm(movement) < 0.005:
             facing_forward = True
         else:
             facing_forward = _find_angle(head1[frame] - thorax1[frame], movement) < 30
@@ -184,6 +200,7 @@ def get_gait_probability_distribution(
     speeds_and_stance: np.ndarray,
     bins: int,
     stance_type: str = "leg",
+    min_count: int = 1,
 ) -> Tuple[np.ndarray, object]:
     """Speed-binned probability distribution of stance types.
 
@@ -191,10 +208,16 @@ def get_gait_probability_distribution(
         speeds_and_stance: (M, 2) array from get_instantaneous_speeds_and_stance.
         bins: Number of speed bins.
         stance_type: "leg" or "gait".
+        min_count: Bins with fewer frames than this get NaN for every stance
+            type. Default 1 = only empty bins are NaN.
     Returns:
         bin_centers: (bins,) array of speed bin centers.
         percent_stance: Dict keyed by gait name (stance_type="gait") or list
                         indexed by legs-in-swing count (stance_type="leg").
+                        In each bin with data, the values sum to 1. Bins without
+                        enough data are NaN (not 0), so they show as gaps when
+                        plotted. Smooth with smooth_probability_curve, which
+                        skips NaN bins; plain gaussian_filter1d would spread NaN.
     """
     if stance_type not in ("gait", "leg"):
         raise ValueError("stance_type must be 'gait' or 'leg'.")
@@ -211,13 +234,15 @@ def get_gait_probability_distribution(
 
     for b in range(bins):
         mask = bin_indices == b
-        if not mask.any():
+        if mask.sum() < max(min_count, 1):
+            # No (or too little) data: NaN, not 0. A 0 would claim "this stance
+            # never happens at this speed", and the bin would sum to 0, not 1.
             if stance_type == "gait":
                 for key in percent_stance:
-                    percent_stance[key].append(0.0)
+                    percent_stance[key].append(np.nan)
             else:
                 for s in range(7):
-                    percent_stance[s].append(0.0)
+                    percent_stance[s].append(np.nan)
             continue
         stances = speeds_and_stance[mask, 1]
         counts = Counter(stances.tolist())
@@ -232,3 +257,25 @@ def get_gait_probability_distribution(
 
     bin_centers = (edges[:-1] + edges[1:]) / 2
     return bin_centers, percent_stance
+
+
+def smooth_probability_curve(values, sigma: float = 1.0) -> np.ndarray:
+    """NaN-aware Gaussian smoothing of a speed-binned probability curve.
+
+    NaN bins (no data) are left out of the weighted average instead of being
+    treated as 0, and stay NaN in the output. Every curve from the same
+    get_gait_probability_distribution call has the same NaN bins, so all
+    stance types get identical weights and the smoothed values in each bin
+    still sum to 1.
+    """
+    from scipy.ndimage import gaussian_filter1d
+    v = np.asarray(values, dtype=float)
+    valid = ~np.isnan(v)
+    if sigma <= 0 or not valid.any():
+        return v.copy()
+    num = gaussian_filter1d(np.where(valid, v, 0.0), sigma)
+    den = gaussian_filter1d(valid.astype(float), sigma)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = num / den
+    out[~valid] = np.nan
+    return out

@@ -34,7 +34,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.getcwd()), "src"))
 
 from fla import (
     get_bodypart_coords, get_position_diff,
-    get_frames_when_walking_forward, get_average_speed_for_ranges,
+    detect_walking_bouts, load_model, get_average_speed_for_ranges,
     get_raw_instantaneous_speeds, get_all_angles,
     get_average_gait_index_for_ranges, get_instantaneous_speeds_and_stance,
     get_probability_distribution, convert_ranges_to_binary,
@@ -90,6 +90,15 @@ GROUPS = {
     },
 }
 
+# ── Walking-bout detection ─────────────────────────────────────────────────────
+# "model"     = trained classifier (../models/walk_model.joblib; retrain with `fla-walk-train`)
+# "heuristic" = original get_frames_when_walking_forward (to reproduce older results)
+WALK_DETECTOR = "model"
+WALK_PARAMS = {
+    "model":     {"min_bout": 20},
+    "heuristic": {"frame_req": 20, "units": "mm", "sigma": 1, "max_gap": 1},
+}
+
 ALPHA = 0.5          # scatter plot opacity
 FIG_SIZE = (4, 3)    # default figure size (inches)\
 """))
@@ -116,12 +125,15 @@ Run once — all downstream figure cells read from `group_data`.\
 """))
 
 cells.append(code("""\
+walk_model = load_model() if WALK_DETECTOR == "model" else None
+print(f"Walking bouts: {WALK_DETECTOR}, params {WALK_PARAMS[WALK_DETECTOR]}")
+
 features = {}
 for group, flies in fly_data.items():
     group_feats = []
     for fly in flies:
         pos_diffs    = get_position_diff(fly, smoothing=True, sigma=1)
-        fwf          = get_frames_when_walking_forward(fly)
+        fwf          = detect_walking_bouts(fly, WALK_DETECTOR, walk_model, **WALK_PARAMS[WALK_DETECTOR])
         binary_ranges = convert_ranges_to_binary(fly, fwf)
 
         fp_R, fp_L = get_footprint_alignment(fly, fwf, pos_diffs)
@@ -135,7 +147,7 @@ for group, flies in fly_data.items():
             "inst_speeds":   get_raw_instantaneous_speeds(fly, units="mm"),
             "angles":        get_all_angles(fly, fwf),
             "gait_index":    get_average_gait_index_for_ranges(fly, fwf),
-            "sal":           get_instantaneous_speeds_and_stance(fly, units="mm"),
+            "sal":           get_instantaneous_speeds_and_stance(fly, units="mm", frame_ranges=fwf),
             "swing_dur":     get_swing_durations(binary_ranges),
             "stance_dur":    get_stance_durations(binary_ranges),
             "step_len":      get_step_lengths(fly, fwf, pos_diffs, units="mm"),

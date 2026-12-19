@@ -301,14 +301,15 @@ def get_footprint_alignment(
                     dx = tx2[0] - tx1[0]
                     if dx == 0:
                         break
-                    thorax_m = (tx2[1] - tx1[1]) / dx
-                    thorax_b = tx1[1] - thorax_m * tx1[0]
-                    leg_m = -(1 / thorax_m)
+                    # Orthogonal projection onto the thorax line (tx1 -> tx2).
+                    # Equivalent to intersecting with the perpendicular through
+                    # each foot, but also valid when the line is horizontal.
+                    direction = np.asarray(tx2, float) - np.asarray(tx1, float)
+                    norm2 = float(direction @ direction)
 
                     def _project(coord: np.ndarray) -> np.ndarray:
-                        b = coord[1] - leg_m * coord[0]
-                        A = np.array([[-thorax_m, 1], [-leg_m, 1]])
-                        return np.linalg.solve(A, [thorax_b, b])
+                        t = (np.asarray(coord, float) - tx1) @ direction / norm2
+                        return tx1 + t * direction
 
                     f_proj = _project(fore_abs[f_i + start])
                     m_proj = _project(mid_abs[m_i + start])

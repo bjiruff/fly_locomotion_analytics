@@ -20,6 +20,7 @@ from .gait import (
     convert_ranges_to_binary,
     get_instantaneous_speeds_and_stance,
     get_gait_probability_distribution,
+    smooth_probability_curve,
 )
 from .steps import (
     get_swing_durations,
@@ -37,9 +38,13 @@ from .visualization import plot_swing_stance
 from .embedding import (
     build_umap_dataset,
     normalize_window_vectors,
+    center_window_vectors,
+    standardize_columns,
     compute_window_coloring,
     fit_umap,
     plot_umap_colored,
     plot_umap_by_group,
     plot_umap_by_individual,
 )
+from .walkml import detect_walking_bouts, load_model, predict_walking_bouts
+from .stats import fly_binned_stat, fly_mean_ci, per_fly_binned_means, plot_fly_binned

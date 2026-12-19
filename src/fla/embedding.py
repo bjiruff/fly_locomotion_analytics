@@ -12,7 +12,7 @@ import umap
 from .constants import FPS
 from .kinematics import get_position_diff
 from .locomotion import get_frames_when_walking_forward, get_average_speed_for_ranges
-from .gait import convert_ranges_to_binary
+from .gait import convert_ranges_to_binary, get_average_gait_index_for_ranges
 from .steps import get_stance_durations
 
 
@@ -43,6 +43,7 @@ def _sampleable_frames(
     frame_req: int,
     sigma: float,
     max_gap: int,
+    bouts: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """Frames within walking bouts that have enough padding for a full window.
 
@@ -50,9 +51,12 @@ def _sampleable_frames(
     (before interpolation in get_bodypart_coords) is excluded, preventing
     linearly-interpolated tracking gaps from entering the embedding.
     """
-    fwf = get_frames_when_walking_forward(
-        fly, frame_req=frame_req, units="mm", sigma=sigma, max_gap=max_gap
-    )
+    if bouts is not None:
+        fwf = bouts
+    else:
+        fwf = get_frames_when_walking_forward(
+            fly, frame_req=frame_req, units="mm", sigma=sigma, max_gap=max_gap
+        )
     frames = []
     for start, end in fwf:
         frames.extend(range(start + half_window, end - half_window))
@@ -105,6 +109,7 @@ def build_umap_dataset(
     frame_req: int = 20,
     sigma: float = 1.0,
     max_gap: int = 1,
+    bouts: Optional[List[np.ndarray]] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Build UMAP input matrix from short leg trajectory windows.
 
@@ -121,6 +126,10 @@ def build_umap_dataset(
         frame_req: Minimum frames for ``get_frames_when_walking_forward``.
         sigma: Smoothing sigma for walking detection.
         max_gap: ``max_gap`` for walking detection.
+        bouts: Optional list (one per fly) of ``(N, 2)`` ``[start, end)`` walking
+            bouts, e.g. from ``detect_walking_bouts``. When given, these are used
+            instead of ``get_frames_when_walking_forward`` and ``frame_req``,
+            ``sigma`` and ``max_gap`` are ignored.
 
     Returns:
         vectors: ``(N, D)`` feature matrix.
@@ -134,9 +143,12 @@ def build_umap_dataset(
     if sampling == "random" and num_samples is None:
         raise ValueError("num_samples is required when sampling='random'.")
 
+    if bouts is not None and len(bouts) != len(flies):
+        raise ValueError("bouts must have one entry per fly.")
     sampleable = [
-        _sampleable_frames(fly, half_window, frame_req, sigma, max_gap)
-        for fly in flies
+        _sampleable_frames(fly, half_window, frame_req, sigma, max_gap,
+                           None if bouts is None else bouts[i])
+        for i, fly in enumerate(flies)
     ]
 
     triggers = _sample_across(sampleable, num_samples) if sampling == "random" else sampleable
@@ -168,20 +180,63 @@ def build_umap_dataset(
     )
 
 
-def normalize_window_vectors(vectors: np.ndarray) -> np.ndarray:
-    """Z-score normalize each leg coordinate time series within each window.
+def center_window_vectors(vectors: np.ndarray) -> np.ndarray:
+    """Subtract each window's mean from each of its 12 leg-coordinate series.
 
-    The 1D vector layout repeats 12 values per frame. Each of
-    the 12 coordinate series is normalized independently across the frames of
-    that window so that position offsets and scale differences do not dominate
-    the embedding.
+    This removes where each leg sits on average during the window (posture
+    offset) but keeps the amplitude of its movement. It is the per-segment
+    step of DeAngelis et al. (2019).
 
     Args:
         vectors: ``(N, D)`` array where D is divisible by 12.
 
     Returns:
+        Centered copy of vectors.
+    """
+    if vectors.shape[1] % 12 != 0:
+        raise ValueError("Vector length must be divisible by 12.")
+    w = vectors.astype(float).reshape(len(vectors), -1, 12)
+    return (w - w.mean(axis=1, keepdims=True)).reshape(len(vectors), -1)
+
+
+def standardize_columns(vectors: np.ndarray) -> np.ndarray:
+    """Z-score each column (one coordinate at one frame offset) across windows.
+
+    Apply this to the full set of windows that will be embedded together, e.g.
+    the pooled matrix for a combined embedding.
+    """
+    out = vectors.astype(float)
+    sd = out.std(axis=0)
+    sd[sd == 0] = 1.0
+    return (out - out.mean(axis=0)) / sd
+
+
+def normalize_window_vectors(vectors: np.ndarray, method: str = "window_zscore") -> np.ndarray:
+    """Normalize window vectors before embedding.
+
+    The 1D vector layout repeats 12 values per frame.
+
+    Methods:
+        ``"window_zscore"`` (default, original behaviour): each of the 12
+        coordinate series is z-scored across the frames of its own window, so
+        every window ends up with unit variance regardless of how far the legs
+        actually moved.
+        ``"paper"`` (DeAngelis et al. 2019): subtract each window's mean per
+        coordinate (:func:`center_window_vectors`), then z-score every column
+        across all windows (:func:`standardize_columns`). Movement amplitude is
+        kept, so slow small steps and fast long strides stay distinguishable.
+
+    Args:
+        vectors: ``(N, D)`` array where D is divisible by 12.
+        method: ``"window_zscore"`` or ``"paper"``.
+
+    Returns:
         Normalized copy of vectors.
     """
+    if method == "paper":
+        return standardize_columns(center_window_vectors(vectors))
+    if method != "window_zscore":
+        raise ValueError(f"Unknown method {method!r}; use 'window_zscore' or 'paper'.")
     if vectors.shape[1] % 12 != 0:
         raise ValueError("Vector length must be divisible by 12.")
     out = vectors.astype(float)
@@ -208,7 +263,9 @@ def compute_window_coloring(
         flies: Body-part coordinate dicts.
         window_ranges: ``(N, 2)`` array from ``build_umap_dataset``.
         fly_slices: ``(n_flies, 2)`` array from ``build_umap_dataset``.
-        movement_parameter: ``"gait"`` (mean legs in swing), ``"stance"``
+        movement_parameter: ``"gait"`` (mean legs in swing), ``"gait_index"``
+            (mean tripod/tetrapod gait index, Mendes et al. 2013: +1 tripod,
+            -1 tetrapod, 0 other), ``"stance"``
             (mean stance duration in ms), or ``"speed"`` (mean mm/s).
         sigma: Smoothing sigma for feature computation.
 
@@ -217,8 +274,8 @@ def compute_window_coloring(
         (e.g. too few steps for stance duration). Filter with
         ``valid = ~np.isnan(coloring)`` before embedding if needed.
     """
-    if movement_parameter not in ("gait", "stance", "speed"):
-        raise ValueError('movement_parameter must be "gait", "stance", or "speed".')
+    if movement_parameter not in ("gait", "gait_index", "stance", "speed"):
+        raise ValueError('movement_parameter must be "gait", "gait_index", "stance", or "speed".')
 
     coloring = np.full(len(window_ranges), np.nan)
 
@@ -233,6 +290,9 @@ def compute_window_coloring(
                 (pos_diffs[r0:r1] > 1).sum(axis=1).mean()
                 for r0, r1 in fly_ranges
             ]
+
+        elif movement_parameter == "gait_index":
+            coloring[s:e] = get_average_gait_index_for_ranges(fly, fly_ranges, sigma=sigma)
 
         elif movement_parameter == "stance":
             binary_ranges = convert_ranges_to_binary(fly, fly_ranges, sigma=sigma)
