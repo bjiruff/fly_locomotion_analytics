@@ -161,15 +161,12 @@ Placement becomes more precise as flies walk faster. At matched speeds, old flie
 their feet less precisely than young flies: old males are, if anything, slightly better aligned.
 Old females only reach the slowest speed bins, where all groups are least precise.
 
-<details>
-<summary>Supplementary: number of legs in swing</summary>
+### Legs in swing
 
 <p align="center"><img src="docs/figures/legs_in_swing_composition.png" width="900"
 alt="Stacked fraction of frames with 0 to 6 legs in swing versus speed, per group"></p>
 
-</details>
-
-The speed-binned comparisons are descriptive (no hypothesis tests). Interestingly, 4, 5, and 6-legs-in-swing 
+Interestingly, 4, 5, and 6-legs-in-swing 
 coordination patterns almost never show up across all speeds for all demographics. 
 This indicates that these coordination patterns are not stable leg configurations 
 for the fly.
@@ -204,7 +201,6 @@ plots, we see a smooth and continuous transition from tetrapod to tripod locomot
 Even though when inspecting videos, old clearly struggle to move in ways that the young flies do not, it is interesting that 
 UMAP did not think that old fly walking looked significantly different from that of 
 young flies. Otherwise, the old fly data would have formed a separate cluster. 
-We do see some separation between the old and young female data
 Old fly behavior therefore appears to be a subset of young fly behavior, constrained 
 to relatively slow speeds and tetrapod coordination, rather than a constituting a 
 fundamentally different behavioral repertoire. Some old female datapoints form
