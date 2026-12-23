@@ -47,4 +47,7 @@ from .embedding import (
     plot_umap_by_individual,
 )
 from .walkml import detect_walking_bouts, load_model, predict_walking_bouts
-from .stats import fly_binned_stat, fly_mean_ci, per_fly_binned_means, plot_fly_binned
+from .stats import (
+    fly_binned_stat, fly_mean_ci, per_fly_binned_means, plot_fly_binned,
+    holm_adjust, pairwise_tests, p_to_stars, add_significance_brackets,
+)

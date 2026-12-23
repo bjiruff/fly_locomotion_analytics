@@ -88,3 +88,84 @@ def fly_mean_ci(values: Sequence[float], ci: float = 0.95) -> tuple:
         return (float(v.mean()) if len(v) else np.nan, np.nan, np.nan)
     half = stats.t.ppf(0.5 + ci / 2, len(v) - 1) * v.std(ddof=1) / np.sqrt(len(v))
     return float(v.mean()), float(v.mean() - half), float(v.mean() + half)
+
+
+# ── Group comparisons with multiple-testing correction ──────────────────────────
+
+def holm_adjust(pvals: Sequence[float]) -> np.ndarray:
+    """Holm–Bonferroni adjusted p-values (controls the family-wise error rate)."""
+    p = np.asarray(pvals, dtype=float)
+    order = np.argsort(p)
+    m = len(p)
+    adj = np.empty(m)
+    running = 0.0
+    for rank, i in enumerate(order):
+        running = max(running, (m - rank) * p[i])
+        adj[i] = min(1.0, running)
+    return adj
+
+
+def pairwise_tests(values: Dict[str, Sequence[float]], pairs: Sequence[tuple],
+                   test: str = "mannwhitney") -> List[dict]:
+    """Two-sided tests between pairs of groups of per-fly values, Holm-corrected.
+
+    Args:
+        values: group name -> one value per fly (non-finite values are dropped).
+        pairs: (group_a, group_b) comparisons forming one family of tests.
+        test: "mannwhitney" (Mann–Whitney U, default) or "welch" (Welch's t-test).
+    Returns:
+        One dict per pair: a, b, n_a, n_b, stat, p, p_holm, stars.
+    """
+    out = []
+    for a, b in pairs:
+        x = np.asarray([v for v in values[a] if np.isfinite(v)], dtype=float)
+        y = np.asarray([v for v in values[b] if np.isfinite(v)], dtype=float)
+        if test == "mannwhitney":
+            r = stats.mannwhitneyu(x, y, alternative="two-sided")
+        elif test == "welch":
+            r = stats.ttest_ind(x, y, equal_var=False)
+        else:
+            raise ValueError('test must be "mannwhitney" or "welch".')
+        out.append(dict(a=a, b=b, n_a=len(x), n_b=len(y), stat=float(r.statistic), p=float(r.pvalue)))
+    for r, padj in zip(out, holm_adjust([r["p"] for r in out])):
+        r["p_holm"] = float(padj)
+        r["stars"] = p_to_stars(padj)
+    return out
+
+
+def p_to_stars(p: float) -> str:
+    """'***' p<0.001, '**' p<0.01, '*' p<0.05, otherwise 'ns'."""
+    return "***" if p < 0.001 else "**" if p < 0.01 else "*" if p < 0.05 else "ns"
+
+
+def add_significance_brackets(ax, comparisons: Sequence[tuple], y_start: float,
+                              step: float, tick: Optional[float] = None,
+                              fontsize: float = 9) -> float:
+    """Draw paper-style brackets with stars above a categorical plot.
+
+    Args:
+        ax: Matplotlib axes.
+        comparisons: (x_a, x_b, label) tuples; brackets that overlap
+            horizontally are stacked on separate levels.
+        y_start: Height of the lowest bracket.
+        step: Vertical distance between bracket levels.
+        tick: Length of the bracket's downward ticks (default step/4).
+    Returns:
+        The y coordinate just above the highest bracket (useful for ylim).
+    """
+    tick = step / 4 if tick is None else tick
+    levels: List[List[tuple]] = []
+    top = y_start
+    for xa, xb, label in sorted(comparisons, key=lambda c: abs(c[1] - c[0])):
+        lo, hi = sorted((xa, xb))
+        lvl = next((i for i, spans in enumerate(levels)
+                    if all(hi < s - 0.05 or lo > e + 0.05 for s, e in spans)), len(levels))
+        if lvl == len(levels):
+            levels.append([])
+        levels[lvl].append((lo, hi))
+        y = y_start + lvl * step
+        ax.plot([lo, lo, hi, hi], [y - tick, y, y, y - tick], color="k", lw=0.8, clip_on=False)
+        ax.text((lo + hi) / 2, y, label, ha="center", va="bottom",
+                fontsize=fontsize if label != "ns" else fontsize - 1)
+        top = max(top, y + step * 0.6)
+    return top
